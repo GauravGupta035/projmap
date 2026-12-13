@@ -47,7 +47,7 @@ permissions:
 
 env:
   PAGES_PROJECT: my-project-map
-  PROJMAP_SOURCE: git+https://github.com/OWNER/projmap@v0.1.0
+  PROJMAP_SOURCE: git+https://github.com/OWNER/projmap@v0.1.1
 
 jobs:
   publish:
