@@ -151,6 +151,39 @@ class ReadingGitHub(unittest.TestCase):
         self.assertEqual(issues[0]["gate"], "needs")
 
 
+class AskingGh(unittest.TestCase):
+    """gh() tries again when GitHub times out, and gives up at once on any other error."""
+
+    def run_gh(self, *answers):
+        replies = [subprocess.CompletedProcess([], code, stdout, stderr) for code, stdout, stderr in answers]
+        with mock.patch.object(cli.subprocess, "run", side_effect=replies) as run, \
+                mock.patch.object(cli.time, "sleep") as sleep, \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                return cli.gh(".", "pr", "list"), run.call_count, sleep.call_args_list
+            except cli.MapError as error:
+                return error, run.call_count, sleep.call_args_list
+
+    def test_a_gateway_timeout_is_tried_again(self):
+        result, calls, sleeps = self.run_gh((1, "", "HTTP 504: 504 Gateway Timeout (https://api.github.com/graphql)"),
+                                            (1, "", "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)"),
+                                            (0, "[1]", ""))
+        self.assertEqual((result, calls), ([1], 3))
+        self.assertEqual([c.args[0] for c in sleeps], list(cli.GH_RETRY_WAITS[:2]))
+
+    def test_it_gives_up_after_the_last_wait(self):
+        timeout = (1, "", "HTTP 503: Service Unavailable")
+        result, calls, _ = self.run_gh(*[timeout] * (len(cli.GH_RETRY_WAITS) + 1))
+        self.assertIsInstance(result, cli.MapError)
+        self.assertIn("HTTP 503", str(result))
+        self.assertEqual(calls, len(cli.GH_RETRY_WAITS) + 1)
+
+    def test_other_errors_are_not_tried_again(self):
+        result, calls, sleeps = self.run_gh((1, "", "HTTP 401: Bad credentials"))
+        self.assertIsInstance(result, cli.MapError)
+        self.assertEqual((calls, sleeps), (1, []))
+
+
 class Modules(TempRepo):
     def setUp(self):
         super().setUp()

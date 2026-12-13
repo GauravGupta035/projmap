@@ -206,16 +206,27 @@ def owner_of(path, modules):
 # --- Issues and pull requests, from gh ------------------------------------
 
 
+# GitHub answers a heavy GraphQL query with 502, 503 or 504 when it runs past its
+# own time limit. That passes, so gh is asked again after these waits (seconds).
+GH_RETRY_WAITS = (5, 15, 45)
+GH_TRANSIENT = re.compile(r"HTTP 50[234]\b")
+
+
 def gh(root, *arguments):
-    try:
-        out = subprocess.run(["gh", *arguments], cwd=root, capture_output=True, text=True, timeout=120)
-    except FileNotFoundError:
-        raise MapError("projmap: gh is not installed. See https://cli.github.com")
-    except subprocess.TimeoutExpired:
-        raise MapError("projmap: gh took too long to answer")
-    if out.returncode:
-        raise MapError("projmap: gh failed: " + (out.stderr.strip().splitlines() or ["no message"])[-1])
-    return json.loads(out.stdout)
+    for wait in (*GH_RETRY_WAITS, None):
+        try:
+            out = subprocess.run(["gh", *arguments], cwd=root, capture_output=True, text=True, timeout=120)
+        except FileNotFoundError:
+            raise MapError("projmap: gh is not installed. See https://cli.github.com")
+        except subprocess.TimeoutExpired:
+            raise MapError("projmap: gh took too long to answer")
+        if not out.returncode:
+            return json.loads(out.stdout)
+        message = (out.stderr.strip().splitlines() or ["no message"])[-1]
+        if wait is None or not GH_TRANSIENT.search(out.stderr):
+            raise MapError("projmap: gh failed: " + message)
+        print(f"projmap: GitHub did not answer ({message}), trying again in {wait}s", file=sys.stderr, flush=True)
+        time.sleep(wait)
 
 
 def first(pattern, text):
